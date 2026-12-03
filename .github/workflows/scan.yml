@@ -2,25 +2,63 @@ name: KJG Daily SAM.gov Scan
 
 on:
   schedule:
-    # 10:05 UTC = 6:05am ET during EDT (UTC-4). Shifts to 5:05am ET once
-    # clocks fall back to EST (UTC-5) in early November - adjust then if
-    # you want it to stay pinned to 6am local.
+    # GitHub's free scheduler often starts jobs late (hours, on busy
+    # mornings), so the scan is scheduled several times. Whichever attempt
+    # starts first does the real scan; later ones see today's success and
+    # exit without scanning or emailing. Times are UTC = ET during EST
+    # (UTC-5): 5:05, 5:40, 6:15, 6:50am. One hour later in ET once EDT
+    # resumes in March.
     - cron: "5 10 * * *"
+    - cron: "40 10 * * *"
+    - cron: "15 11 * * *"
+    - cron: "50 11 * * *"
   workflow_dispatch: {}
+
+# Never run two attempts at once: a backup that starts while the first is
+# still scanning waits for it, then sees its success and skips.
+concurrency:
+  group: kjg-daily-scan
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
 
 jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
+      # Manual runs always scan; scheduled backups skip if today's scan
+      # (by America/New_York date) already succeeded.
+      - name: Skip if today's scan already succeeded
+        id: guard
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          today=$(TZ=America/New_York date +%F)
+          for ts in $(gh api "repos/${{ github.repository }}/actions/workflows/scan.yml/runs?status=success&per_page=20" --jq '.workflow_runs[].created_at'); do
+            if [ "$(TZ=America/New_York date -d "$ts" +%F)" = "$today" ]; then
+              echo "Today's scan already succeeded (run created $ts) - skipping this backup attempt."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No successful scan yet today - running."
+
       - uses: actions/checkout@v4
+        if: steps.guard.outputs.skip != 'true'
 
       - uses: actions/setup-python@v5
+        if: steps.guard.outputs.skip != 'true'
         with:
           python-version: "3.12"
 
       - run: pip install -r requirements.txt
+        if: steps.guard.outputs.skip != 'true'
 
       - run: python scan.py
+        if: steps.guard.outputs.skip != 'true'
         env:
           SAM_API_KEY: ${{ secrets.SAM_API_KEY }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}

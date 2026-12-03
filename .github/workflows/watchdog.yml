@@ -2,10 +2,10 @@ name: KJG Scan Watchdog
 
 on:
   schedule:
-    # 11:05 UTC = 7:05am ET during EDT - one hour after the scan's own
-    # 10:05 UTC schedule, well past its normal ~3-4 minute runtime plus
-    # retries. Shifts to 6:05am ET once EST resumes in November.
-    - cron: "5 11 * * *"
+    # 13:20 UTC = 8:20am ET during EST - 1.5 hours after the scan's last
+    # backup attempt (11:50 UTC), so it doesn't alert while a backup is
+    # still due. 9:20am ET during EDT.
+    - cron: "20 13 * * *"
   workflow_dispatch: {}
 
 permissions:
