@@ -253,7 +253,10 @@ def scan_naics_code(ncode, posted_from, posted_to, dedup_set):
             break
         if len(collected) >= SAM_MAX_RECORDS_PER_CODE:
             break
-        offset += len(page)
+        # SAM.gov's offset is a page index, not a record count: stepping it
+        # by len(page) asked for page 25 after the first page, got nothing
+        # back, and silently stopped at 25 results (e.g. 25 of 85 for 236220).
+        offset += 1
 
     new_opps = []
     for opp in collected:
