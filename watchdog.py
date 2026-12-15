@@ -13,7 +13,7 @@ import os
 import re
 import sys
 import smtplib
-from datetime import datetime
+from datetime import datetime, timedelta
 from email.mime.text import MIMEText
 from zoneinfo import ZoneInfo
 
@@ -22,6 +22,8 @@ import requests
 TIMEZONE = ZoneInfo("America/New_York")
 SCAN_WORKFLOW_FILE = "scan.yml"
 REQUEST_TIMEOUT = 30
+# A day plus slack for GitHub starting the scan later than the day before.
+LOOKBACK_HOURS = 26
 
 
 def _clean(value):
@@ -70,31 +72,36 @@ def fetch_recent_runs():
 
 def main():
     today = now_eastern().date()
+    cutoff = now_eastern() - timedelta(hours=LOOKBACK_HOURS)
     runs = fetch_recent_runs()
 
-    todays_runs = []
+    # Look back a rolling window rather than at "today": GitHub starts both
+    # the scan and this watchdog hours late, so the watchdog can run just
+    # after midnight, before that day's scan has started, and a "today"
+    # check then raised false alarms (Dec 11-13, 2026).
+    recent_runs = []
     for run in runs:
         created_at = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
-        if created_at.astimezone(TIMEZONE).date() == today:
-            todays_runs.append(run)
+        if created_at >= cutoff:
+            recent_runs.append(run)
 
-    succeeded = [r for r in todays_runs if r.get("conclusion") == "success"]
+    succeeded = [r for r in recent_runs if r.get("conclusion") == "success"]
     if succeeded:
-        print(f"OK - found {len(succeeded)} successful scan run(s) today ({today.isoformat()}).")
+        print(f"OK - found {len(succeeded)} successful scan run(s) in the last {LOOKBACK_HOURS} hours.")
         return
 
     lines = [
-        f"WATCHDOG ALERT: No successful KJG Daily SAM.gov Scan run found for "
-        f"{today.isoformat()} (America/New_York).",
+        f"WATCHDOG ALERT: No successful KJG Daily SAM.gov Scan run in the last "
+        f"{LOOKBACK_HOURS} hours (checked {now_eastern():%Y-%m-%d %I:%M %p} America/New_York).",
         "",
     ]
-    if not todays_runs:
-        lines.append("No workflow runs of any kind were recorded for today at all.")
+    if not recent_runs:
+        lines.append(f"No workflow runs of any kind were recorded in the last {LOOKBACK_HOURS} hours.")
         lines.append("This likely means GitHub Actions silently skipped the scheduled trigger.")
         lines.append("ACTION NEEDED: go to the Actions tab and manually run 'KJG Daily SAM.gov Scan' now.")
     else:
-        lines.append(f"{len(todays_runs)} run(s) were recorded today, but none succeeded:")
-        for r in todays_runs:
+        lines.append(f"{len(recent_runs)} run(s) were recorded in that window, but none succeeded:")
+        for r in recent_runs:
             lines.append(
                 f"  - run #{r.get('run_number')}: event={r.get('event')}, "
                 f"status={r.get('status')}, conclusion={r.get('conclusion')}, "
